@@ -132,6 +132,11 @@
   body[data-active-tab="admin"] #tab-ledger{ display:none; }
   body[data-active-tab="admin"] #tab-admin{ display:block; }
   body[data-active-tab="admin"] .picker{ display:none; }
+  .owner-only{ display:none !important; }
+  body[data-owner="true"] .owner-only{ display:inline-block !important; }
+  details.archived{ margin:14px 0 0; border:1px dashed var(--rule); border-radius:10px; padding:10px 14px; background:rgba(0,0,0,.015); }
+  details.archived summary{ cursor:pointer; font-weight:600; color:var(--ink-soft); font-size:14px; }
+  .btn-restore{ font:inherit; font-size:12px; padding:4px 10px; border:1px solid var(--rule); border-radius:6px; background:#fff; cursor:pointer; }
   .adm-grid{ display:grid; grid-template-columns:2fr 2fr 1fr auto; gap:10px; align-items:end; margin:12px 0 4px; }
   .adm-grid label{ display:block; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-soft); margin-bottom:4px; }
   .adm-grid input, .adm-grid select{ width:100%; font:inherit; font-size:14px; padding:9px 10px; border:1px solid var(--rule); border-radius:8px; background:#fff; }
@@ -450,7 +455,7 @@
       <select id="monthFilter" aria-label="Filter by month"><option value="all">All months</option></select>
       <button class="btn-ghost" id="btn-xlsx">&#8595; Excel (.xlsx)</button>
       <button class="btn-ghost" id="btn-csv">&#8595; CSV</button>
-      <button class="btn-ghost danger" id="btn-clear">Clear year</button>
+      <button class="btn-ghost danger owner-only" id="btn-clear" title="Owner only. Archives every line for this site and contract year; nothing is deleted.">Archive year</button>
     </div>
   </div>
 
@@ -470,13 +475,17 @@
       <tbody id="rows"></tbody>
     </table>
   </div>
+  <details class="archived" id="archived-wrap" hidden><summary id="archived-sum">Archived lines</summary>
+    <p class="cap" style="margin:8px 0;">Archived lines are kept but left out of every total, chart and export. Click Restore to bring one back.</p>
+    <div class="table-scroll"><table class="ledger"><thead><tr><th style="width:96px;">Date</th><th>Product</th><th class="r">Qty</th><th class="r">Line total</th><th>Archived</th><th></th></tr></thead><tbody id="archived-rows"></tbody></table></div>
+  </details>
 
   <footer>
-    Data is saved automatically in this browser on this device.
+    Saved to the cloud with nightly database backups.
+    <span class="dot">&bull;</span>
+    Lines are archived, never deleted, and every change is recorded.
     <span class="dot">&bull;</span>
     Export to Excel or CSV any time for AbilityOne reporting.
-    <span class="dot">&bull;</span>
-    Nothing is uploaded anywhere.
   </footer>
 
   </div><!-- /#tab-ledger -->
@@ -598,7 +607,7 @@
           <div class="c12 nib-form-actions">
             <button class="btn-add" id="nf-save">Save product</button>
             <button class="btn-ghost" id="nf-cancel" type="button">Cancel</button>
-            <button class="btn-ghost danger" id="nf-delete" type="button" hidden>Remove from list</button>
+            <button class="btn-ghost danger" id="nf-delete" type="button" hidden>Archive product</button>
             <span class="record-status" id="nf-status"></span>
           </div>
         </div>
@@ -628,6 +637,9 @@
       <h2>Purchases not matched to an NSN</h2>
       <p class="cap">Ledger lines in this period whose Mfg / item number doesn&rsquo;t match an Attestation NSN or its manufacturer part #. Log the NSN in the Mfg / item number field so it counts here.</p>
       <div id="nib-unmatched"></div>
+      <details class="archived" id="nib-archived-wrap" hidden><summary id="nib-archived-sum">Archived products</summary>
+        <div class="table-scroll" style="margin-top:8px;"><table class="ledger"><thead><tr><th>NSN</th><th>Product</th><th class="r">Annual qty</th><th>Archived</th><th></th></tr></thead><tbody id="nib-archived-rows"></tbody></table></div>
+      </details>
     </section>
 
   </div><!-- /#tab-nib -->
@@ -656,6 +668,16 @@
       </div>
       <div class="adm-msg" id="adm-site-msg"></div>
       <div class="table-scroll"><table class="ledger"><thead><tr><th>Site</th><th class="r">Admins</th><th class="r">Ledger lines</th></tr></thead><tbody id="adm-sites"></tbody></table></div>
+    </section>
+    <section class="panel">
+      <h2>Backups &amp; change history</h2>
+      <p class="cap">Supabase keeps a full database backup every night (Pro plan, Database &rarr; Backups). Download your own copy here too: every site, every year, including archived lines, NIB products, sites, people and the change history.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 14px;">
+        <button class="btn-add" id="adm-backup" style="padding:10px 18px;max-width:320px;">&#8595; Download full backup (.xlsx)</button>
+        <span class="adm-msg" id="adm-backup-msg" style="margin:0;"></span>
+      </div>
+      <h3 style="margin:10px 0 6px;font-size:15px;">Recent changes</h3>
+      <div class="table-scroll" style="max-height:340px;overflow:auto;"><table class="ledger"><thead><tr><th style="width:130px;">When</th><th>Who</th><th>Action</th><th>What</th></tr></thead><tbody id="adm-log"></tbody></table></div>
     </section>
   </div><!-- /#tab-admin -->
 
@@ -805,7 +827,7 @@
   var MONTHS = ["January","February","March","April","May","June",
                 "July","August","September","October","November","December"];
 
-  var entries = [];                 // rows for current site + year (from cloud)
+  var entries = [], archivedEntries = [];                 // rows for current site + year (from cloud)
   var currentSite = SITES[0];
   /* Contract / fiscal year runs Oct 1 - Sep 30. "FY 2026" = Oct 1, 2025 - Sep 30, 2026. */
   var FY_MONTHS = ["October","November","December","January","February","March",
@@ -950,11 +972,14 @@
   function loadEntries(){
     status("loading");
     return sbSelect(currentSite,currentYear).then(function(rows){
-      entries=rows.map(function(r){
+      var map=function(r){
         return { id:r.id, date:r.purchase_date, product:r.product, item:r.item_no||"",
-                 uom:r.uom||"", vendor:r.vendor||"", qty:Number(r.qty)||0, price:Number(r.unit_price)||0 };
-      });
-      status("synced"); render();
+                 uom:r.uom||"", vendor:r.vendor||"", qty:Number(r.qty)||0, price:Number(r.unit_price)||0,
+                 archivedAt:r.archived_at||null, archivedBy:r.archived_by||"" };
+      };
+      entries=rows.filter(function(r){ return !r.archived_at; }).map(map);
+      archivedEntries=rows.filter(function(r){ return !!r.archived_at; }).map(map);
+      status("synced"); render(); renderArchived();
     }).catch(function(err){ status("error"); console.error(err); });
   }
 
@@ -987,11 +1012,35 @@
   btnAdd.addEventListener("click",addEntry);
   fPrice.addEventListener("keydown",function(e){ if(e.key==="Enter") addEntry(); });
 
+  function sbArchive(id,on){
+    var body=on?{archived_at:new Date().toISOString(),archived_by:(session&&session.email)||""}:{archived_at:null,archived_by:null};
+    return fetch(REST+"?id=eq."+encodeURIComponent(id),{method:"PATCH",headers:sbHeaders({"Prefer":"return=minimal"}),body:JSON.stringify(body)})
+      .then(function(r){ if(!r.ok) return r.text().then(function(t){ throw new Error("archive "+r.status+" "+t); }); });
+  }
   function removeEntry(id){
     if(busy) return;
+    var e=entries.filter(function(x){ return String(x.id)===String(id); })[0];
+    if(!confirm("Archive this line?"+(e?"\n\n"+fmtDate(e.date)+"  "+e.product+"  "+money(lineTotal(e)):"")+"\n\nIt will be left out of totals and exports. You can restore it any time from \"Archived lines\" below the ledger.")) return;
     busy=true; status("saving");
-    sbDelete(id).then(function(){ busy=false; return loadEntries(); })
-      .catch(function(err){ busy=false; status("error"); alert("Could not delete from the cloud. Try again."); console.error(err); });
+    sbArchive(id,true).then(function(){ busy=false; return loadEntries(); })
+      .catch(function(err){ busy=false; status("error"); alert("Could not archive. Has ledger_protection.sql been run in Supabase?"); console.error(err); });
+  }
+  function restoreEntry(id){
+    if(busy) return; busy=true; status("saving");
+    sbArchive(id,false).then(function(){ busy=false; return loadEntries(); })
+      .catch(function(err){ busy=false; status("error"); alert("Could not restore. Try again."); console.error(err); });
+  }
+  function renderArchived(){
+    var w=$("archived-wrap"); if(!w) return;
+    var a=archivedEntries.slice().sort(function(x,y){ return x.date<y.date?-1:1; });
+    w.hidden=!a.length;
+    $("archived-sum").textContent="Archived lines ("+a.length+") \u2014 FY "+currentYear;
+    $("archived-rows").innerHTML=a.map(function(e){
+      return '<tr><td class="num">'+fmtDate(e.date)+'</td><td>'+esc(e.product)+(e.item?'<div class="meta">Mfg '+esc(e.item)+'</div>':'')+'</td><td class="r num">'+e.qty+'</td><td class="r num">'+money(lineTotal(e))+'</td>'+
+        '<td class="meta">'+(e.archivedAt?fmtDate(String(e.archivedAt).slice(0,10)):'')+(e.archivedBy?' &middot; '+esc(e.archivedBy):'')+'</td>'+
+        '<td class="r"><button class="btn-restore" data-id="'+esc(e.id)+'">Restore</button></td></tr>';
+    }).join("");
+    Array.prototype.forEach.call($("archived-rows").querySelectorAll(".btn-restore"),function(b){ b.addEventListener("click",function(){ restoreEntry(b.getAttribute("data-id")); }); });
   }
 
   /* ---------- chart (Excel-style: gridlines + value axis) ---------- */
@@ -1066,7 +1115,7 @@
     var wrap=$("yearly-chart-wrap");
     wrap.innerHTML='<div class="chart-empty">Loading&hellip;</div>';
     return sbSelectAll(currentSite).then(function(rows){
-      yearlyEntries=rows.map(function(r){ return { date:r.purchase_date, qty:Number(r.qty)||0, price:Number(r.unit_price)||0 }; });
+      yearlyEntries=rows.filter(function(r){ return !r.archived_at; }).map(function(r){ return { date:r.purchase_date, qty:Number(r.qty)||0, price:Number(r.unit_price)||0 }; });
       renderYearly();
     }).catch(function(err){
       wrap.innerHTML='<div class="chart-empty">Could not load the year comparison. Try Refresh.</div>';
@@ -1161,7 +1210,8 @@
     $("records-usage").textContent=recordFiles.length?(fmtBytes(totalBytes)+" used for this site"):"";
   }
   function removeRecord(path){
-    if(!confirm("Remove this invoice file? This cannot be undone.")) return;
+    if(!IS_OWNER){ alert("Only the owner can remove invoice files. Ask the owner if a file was uploaded by mistake."); return; }
+    if(!confirm("Permanently remove this invoice file? Invoice files are not in the nightly database backup, so download a copy first if you may need it.")) return;
     sbStorageDelete([path]).then(function(){ loadRecords(); })
       .catch(function(err){ alert("Could not remove the file. Try again."); console.error(err); });
   }
@@ -1280,7 +1330,7 @@
           '<td class="r num">'+(Number(e.qty)||0).toLocaleString("en-US")+'</td>'+
           '<td class="r num">'+money(e.price)+'</td>'+
           '<td class="r num">'+money(lineTotal(e))+'</td>'+
-          '<td class="r"><button class="del" title="Remove entry" data-id="'+e.id+'">&times;</button></td></tr>';
+          '<td class="r"><button class="del" title="Archive this line" data-id="'+e.id+'">&times;</button></td></tr>';
       });
       html+='<tr class="subtotal-row"><td colspan="5" class="r">'+FY_MONTHS[m]+' subtotal</td><td class="r num">'+money(mSub)+'</td><td></td></tr>';
     });
@@ -1365,11 +1415,14 @@
   $("btn-clear").addEventListener("click",function(){
     if(busy) return;
     if(!yearEntries().length){ alert("Nothing to clear for FY "+currentYear+" at "+activeName()+"."); return; }
-    if(confirm("Delete ALL FY "+currentYear+" ("+fyRangeLabel(currentYear)+") entries for \""+activeName()+"\" from the cloud? This affects everyone and cannot be undone.\n\nTip: export to Excel first.")){
-      busy=true; status("saving");
-      sbDeleteYear(currentSite,currentYear).then(function(){ busy=false; return loadEntries(); })
-        .catch(function(err){ busy=false; status("error"); alert("Could not clear. Try again."); console.error(err); });
-    }
+    if(!IS_OWNER){ alert("Only the owner can archive a whole year."); return; }
+    var typed=prompt("Archive ALL "+yearEntries().length+" lines for FY "+currentYear+" ("+fyRangeLabel(currentYear)+") at \""+activeName()+"\"?\n\nNothing is deleted: the lines move to \"Archived lines\" and can be restored one by one.\n\nType ARCHIVE to confirm.");
+    if(typed!=="ARCHIVE") return;
+    busy=true; status("saving");
+    var url=REST+"?site=eq."+encodeURIComponent(currentSite)+"&purchase_date=gte."+(currentYear-1)+"-10-01&purchase_date=lte."+currentYear+"-09-30&archived_at=is.null";
+    fetch(url,{method:"PATCH",headers:sbHeaders({"Prefer":"return=minimal"}),body:JSON.stringify({archived_at:new Date().toISOString(),archived_by:(session&&session.email)||""})})
+      .then(function(r){ if(!r.ok) throw new Error("archive "+r.status); busy=false; return loadEntries(); })
+      .catch(function(err){ busy=false; status("error"); alert("Could not archive. Try again."); console.error(err); });
   });
 
   fBudget.addEventListener("input",function(){
@@ -1406,6 +1459,7 @@
      Contract period runs Oct 1 - Sep 30.
      ========================================================= */
   var NIB_REST = SB_URL + "/rest/v1/nib_products";
+  var nibArchived = [];
   var nibProducts = null, nibPurchases = [], nibFilter = "all", nibLoadedFor = "";
   var elNibPeriod=$("nib-period"), elNibSearch=$("nib-search");
 
@@ -1481,9 +1535,9 @@
   }
   function nibLoadFirst(){
     if(nibFirstFor===currentSite) return Promise.resolve(nibFirst);
-    var url=REST+"?select=purchase_date&site=eq."+encodeURIComponent(currentSite)+"&order=purchase_date.asc&limit=1";
+    var url=REST+"?select=*&site=eq."+encodeURIComponent(currentSite)+"&order=purchase_date.asc&limit=200";
     return fetch(url,{headers:sbHeaders()}).then(function(r){ if(!r.ok) throw new Error("load "+r.status); return r.json(); })
-      .then(function(rows){ nibFirst=(rows&&rows[0]&&rows[0].purchase_date)?String(rows[0].purchase_date).slice(0,10):null; nibFirstFor=currentSite; return nibFirst; });
+      .then(function(rows){ rows=(rows||[]).filter(function(r){ return !r.archived_at; }); nibFirst=(rows&&rows[0]&&rows[0].purchase_date)?String(rows[0].purchase_date).slice(0,10):null; nibFirstFor=currentSite; return nibFirst; });
   }
   function nibStatus(need,bought,expected){
     if(need<=0) return bought>0 ? "Unplanned Buy" : "No Req";
@@ -1510,7 +1564,10 @@
       try{ localStorage.setItem(nibRangeKey(),elNibPeriod.value); }catch(e){}
       return nibLoadPurchases(nibRange());
     })]).then(function(res){
-      nibProducts=res[0]; nibLoadedFor=currentSite; nibPurchases=res[1]||[];
+      nibArchived=(res[0]||[]).filter(function(p){ return !!p.archived_at; });
+      nibProducts=(res[0]||[]).filter(function(p){ return !p.archived_at; }); nibLoadedFor=currentSite;
+      nibPurchases=(res[1]||[]).filter(function(r){ return !r.archived_at; });
+      renderNibArchived();
       renderNib();
     }).catch(function(err){
       console.error(err);
@@ -1772,10 +1829,22 @@
   $("att-paste-go").addEventListener("click",attFromPaste);
   $("att-import").addEventListener("click",attImport);
   $("att-cancel").addEventListener("click",attClose);
+  function renderNibArchived(){
+    var w=$("nib-archived-wrap"); if(!w) return;
+    w.hidden=!nibArchived.length;
+    $("nib-archived-sum").textContent="Archived products ("+nibArchived.length+")";
+    $("nib-archived-rows").innerHTML=nibArchived.map(function(p){
+      return '<tr><td class="num">'+esc(p.nsn)+'</td><td>'+esc(p.description)+'</td><td class="r num">'+nibFmt(p.annual_qty)+'</td><td class="meta">'+(p.archived_at?fmtDate(String(p.archived_at).slice(0,10)):'')+(p.archived_by?' &middot; '+esc(p.archived_by):'')+'</td>'+
+        '<td class="r"><button class="btn-restore" data-id="'+esc(p.id)+'">Restore</button></td></tr>'; }).join("");
+    Array.prototype.forEach.call($("nib-archived-rows").querySelectorAll(".btn-restore"),function(b){
+      b.addEventListener("click",function(){ nibWrite("PATCH","?id=eq."+encodeURIComponent(b.getAttribute("data-id")),{archived_at:null,archived_by:null})
+        .then(function(){ nibProducts=null; loadNib(); }).catch(function(err){ alert("Could not restore: "+err.message); }); });
+    });
+  }
   function nibRemove(){
     if(!nibEditId) return;
-    if(!confirm("Remove "+nf.nsn.value+" from the NIB product list? Purchases already logged are not deleted.")) return;
-    nibWrite("DELETE","?id=eq."+encodeURIComponent(nibEditId)).then(function(){ nibCloseForm(); nibProducts=null; loadNib(); })
+    if(!confirm("Archive "+nf.nsn.value+"? It leaves the NIB product list but is kept, and you can restore it from \"Archived products\" at the bottom of this tab. Purchases already logged are not touched.")) return;
+    nibWrite("PATCH","?id=eq."+encodeURIComponent(nibEditId),{archived_at:new Date().toISOString(),archived_by:(session&&session.email)||""}).then(function(){ nibCloseForm(); nibProducts=null; loadNib(); })
       .catch(function(err){ nf.status.style.color="var(--danger)"; nf.status.textContent=err.message; });
   }
   $("nib-add").addEventListener("click",function(){ nibOpenForm(null); });
@@ -1827,7 +1896,7 @@
       .catch(function(){ return false; });
   }
   function admSay(id,txt,bad){ var el=$(id); el.textContent=txt||""; el.style.color=bad?"var(--danger)":"var(--ink-soft)"; }
-  function loadAdmin(){
+  function loadAdmin(){ admLoadLog();
     if(!IS_OWNER){ $("adm-members").innerHTML='<tr><td colspan="5"><div class="empty">Owner access only.</div></td></tr>'; return; }
     $("adm-members").innerHTML='<tr><td colspan="5"><div class="empty">Loading&hellip;</div></td></tr>';
     Promise.all([
@@ -1886,6 +1955,44 @@
       .then(function(){ fillSites(); loadAdmin(); })
       .catch(function(err){ admSay("adm-site-msg",err.message,true); });
   }
+  function admLoadLog(){
+    fetch(SB_URL+"/rest/v1/change_log?select=*&order=changed_at.desc&limit=60",{headers:sbHeaders()})
+      .then(function(r){ if(!r.ok) throw new Error("log "+r.status); return r.json(); })
+      .then(function(rows){
+        $("adm-log").innerHTML=rows.length?rows.map(function(x){
+          var o=x.new_row||x.old_row||{}, what="", act=x.action;
+          if(x.table_name==="purchases") what=(o.purchase_date?fmtDate(o.purchase_date)+" ":"")+(o.product||"")+(o.qty!=null?" \u00d7"+o.qty:"")+" \u2014 "+(o.site||"");
+          else if(x.table_name==="nib_products") what=(o.nsn||"")+" "+String(o.description||"").slice(0,50)+" \u2014 "+(o.site||"");
+          else if(x.table_name==="site_members") what=(o.email||"")+" \u2192 "+(o.site==="*"?"All sites":o.site)+" ("+(o.role||"")+")";
+          else what=(o.label||o.site||"");
+          if(act==="UPDATE"&&x.old_row&&x.new_row){ if(!x.old_row.archived_at&&x.new_row.archived_at) act="ARCHIVE"; else if(x.old_row.archived_at&&!x.new_row.archived_at) act="RESTORE"; else act="EDIT"; }
+          if(act==="INSERT") act="ADD";
+          return '<tr><td class="num">'+esc(String(x.changed_at).replace("T"," ").slice(0,16))+'</td><td>'+esc(x.changed_by||"system")+'</td><td>'+esc(act)+' &middot; '+esc(x.table_name.replace("_"," "))+'</td><td>'+esc(what)+'</td></tr>';
+        }).join(""):'<tr><td colspan="4"><div class="empty">No changes recorded yet.</div></td></tr>';
+      }).catch(function(err){ $("adm-log").innerHTML='<tr><td colspan="4"><div class="empty">Change history not set up yet &mdash; run ledger_protection.sql in Supabase.</div></td></tr>'; console.error(err); });
+  }
+  function admBackup(){
+    if(typeof XLSX==="undefined"){ alert("Excel library not loaded. Refresh and try again."); return; }
+    var btn=$("adm-backup"); btn.disabled=true; admSay("adm-backup-msg","Collecting everything…");
+    var get=function(path){ return fetch(SB_URL+"/rest/v1/"+path,{headers:sbHeaders()}).then(function(r){ return r.ok?r.json():[]; }).catch(function(){ return []; }); };
+    var pageAll=function(table,order){ var out=[]; var step=1000;
+      var next=function(off){ return get(table+"?select=*&order="+order+"&limit="+step+"&offset="+off).then(function(rows){ out=out.concat(rows); return rows.length===step?next(off+step):out; }); };
+      return next(0); };
+    Promise.all([get("sites?select=*&order=sort.asc"),get("site_members?select=*&order=site.asc"),pageAll("purchases","site.asc,purchase_date.asc"),pageAll("nib_products","site.asc,line_no.asc"),pageAll("change_log","changed_at.desc")])
+      .then(function(r){
+        var wb=XLSX.utils.book_new(), stamp=new Date().toISOString().slice(0,10);
+        var add=function(name,rows){ var clean=rows.map(function(o){ var c={}; Object.keys(o).forEach(function(k){ var v=o[k]; c[k]=(v!==null&&typeof v==="object")?JSON.stringify(v):v; }); return c; });
+          var ws=clean.length?XLSX.utils.json_to_sheet(clean):XLSX.utils.aoa_to_sheet([["(none)"]]); XLSX.utils.book_append_sheet(wb,ws,name); };
+        XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Ledger full backup"],["Created",new Date().toLocaleString()],["By",(session&&session.email)||""],[],
+          ["Sites",r[0].length],["People",r[1].length],["Ledger lines (incl. archived)",r[2].length],["NIB products (incl. archived)",r[3].length],["Change history rows",r[4].length],[],
+          ["To restore: send this file to Claude or re-import the Purchases / NIB Products tabs into Supabase (Table Editor \u2192 Import CSV)."]]),"Read me");
+        add("Purchases",r[2]); add("NIB Products",r[3]); add("Sites",r[0]); add("People",r[1]); add("Change history",r[4]);
+        XLSX.writeFile(wb,"Ledger-FULL-BACKUP-"+stamp+".xlsx");
+        admSay("adm-backup-msg","Downloaded: "+r[2].length+" ledger lines, "+r[3].length+" products. Save it somewhere safe (OneDrive, email to yourself).");
+      }).catch(function(err){ admSay("adm-backup-msg","Backup failed: "+err.message,true); })
+      .then(function(){ btn.disabled=false; });
+  }
+  $("adm-backup").addEventListener("click",admBackup);
   $("adm-assign").addEventListener("click",admAssign);
   $("adm-addsite").addEventListener("click",admAddSite);
   $("adm-role").addEventListener("change",function(){ $("adm-site").disabled=$("adm-role").value==="owner"; });
