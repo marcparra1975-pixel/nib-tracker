@@ -212,6 +212,9 @@
   table.inv-table td{ padding:6px 6px; vertical-align:middle; }
   table.inv-table input, table.inv-table select{ font:inherit; font-size:13px; padding:5px 6px; border:1px solid var(--rule); border-radius:6px; width:100%; background:#fff; color:var(--ink); }
   table.inv-table input[type=checkbox]{ width:auto; }
+  table.inv-table input[data-f=qty]{ min-width:64px; } table.inv-table input[data-f=price]{ min-width:84px; }
+  table.inv-table input[data-f=item]{ min-width:130px; } table.inv-table input[data-f=date]{ min-width:128px; }
+  table.inv-table input[data-f=unit]{ min-width:56px; } table.inv-table select{ min-width:200px; }
   table.inv-table tr.off td{ opacity:.45; }
   .mdot{ display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:middle; }
   .m-green{ background:#2F8A43; } .m-yellow{ background:#D9A21B; } .m-red{ background:#B83A2C; }
@@ -2059,7 +2062,7 @@
      site's NIB products, checks totals and duplicates, and posts the
      approved lines to the purchases table. Nothing saves until Submit.
      ========================================================= */
-  var INV_PROMPT="Extract every line item from this invoice as a table with columns:\nDate | Invoice # | Vendor | Item # / NSN | Description | Qty | Unit | Unit Price | Line Total\nUse one row per line. Include the invoice total as a last row labeled TOTAL. No commentary.";
+  var INV_PROMPT="Read this invoice and return ONLY one code block containing a pipe-separated table with this header row:\nDate | Invoice # | Vendor | Item # / NSN | Description | Qty | Unit | Unit Price | Line Total\nRules:\n- One row per line item.\n- Qty = quantity SHIPPED and billed (not ordered). Backordered or not-shipped items get Qty 0.\n- Numbers only in Qty, Unit Price and Line Total (no $ signs or commas).\n- Date as MM/DD/YYYY.\n- Last row: TOTAL in the Description column and the invoice total in Line Total.\nNo commentary.";
   var invLines=[], invProducts=[], invDupRows=[], invRequire=false, invSuggestTotal=null;
   function invNum(v){ var t=String(v==null?"":v).replace(/[$,\s]/g,""); if(/^\(.*\)$/.test(t)) t="-"+t.slice(1,-1); var n=parseFloat(t); return isNaN(n)?null:n; }
   function invDate(v){
@@ -2111,8 +2114,9 @@
       if(!head.date && invDate(g(r,"date"))) head.date=invDate(g(r,"date"));
       if(!head.vendor && g(r,"vendor")) head.vendor=g(r,"vendor");
       if(price==null && tot!=null && qty) price=Math.round(tot/qty*10000)/10000;
+      if(qty==null && price && tot!=null) qty=Math.round(tot/price*1000)/1000;     // qty missing: work it out from total / price
       lines.push({ inc:true, date:invDate(g(r,"date")), item:item, desc:desc, qty:qty==null?0:qty, unit:g(r,"unit"),
-                   price:price==null?0:price, total:tot, matchId:"", how:"none" });
+                   price:price==null?0:price, total:tot, matchId:"", how:"none", zero:qty===0 });
     });
     return { head:head, lines:lines };
   }
@@ -2140,9 +2144,11 @@
     }
     line.matchId=best?String(best.id):""; line.how=best?how:"none";
     if(!best) line.inc=false;                               // non-NIB lines start unticked
+    if(line.zero) line.inc=false;                           // nothing billed (backordered / not shipped)
   }
   function invColor(l){ return !l.matchId?"red":(l.how==="nsn"||l.how==="code"||l.how==="manual")?"green":"yellow"; }
   function invHowText(l){
+    if(l.zero && !(Number(l.qty)>0)) return "Nothing billed (backordered / not shipped) \u2014 skipped";
     return {nsn:"NSN matched", code:"Mfg / part # matched", words:"Matched by product words — please confirm",
             similar:"Similar description — please confirm", manual:"Confirmed", none:"Not an NIB product on this site's list"}[l.how]||"";
   }
@@ -2283,7 +2289,7 @@
     var f=e.target.getAttribute("data-f"); if(!f) return; var tr=e.target.closest("tr"), l=invLines[+tr.getAttribute("data-i")];
     if(f==="inc") l.inc=e.target.checked;
     else if(f==="matchId"){ l.matchId=e.target.value; l.how=l.matchId?"manual":"none"; }
-    else if(f==="qty"||f==="price") l[f]=parseFloat(e.target.value)||0;
+    else if(f==="qty"||f==="price"){ l[f]=parseFloat(e.target.value)||0; if(f==="qty") l.zero=false; }
     else l[f]=e.target.value;
     invRowUpdate(tr);
   });
