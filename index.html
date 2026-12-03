@@ -545,9 +545,8 @@
       </div>
       <div id="records-list"><div class="record-empty">Loading&hellip;</div></div>
       <p class="cap" style="margin:16px 0 0; padding-left:0;">
-        First-time setup (one-time, done by the ledger owner in the Supabase dashboard): this tab needs a public
-        Storage bucket named <code>invoices</code> with insert / select / delete policies for the anon role. If
-        uploads or file lists fail below, that step likely hasn't been done yet.
+        Invoices are stored in a private Supabase bucket. Only people assigned to this site can list or open them,
+        and each View link expires after 5 minutes.
       </p>
     </section>
 
@@ -898,8 +897,19 @@
       method:"DELETE", headers:sbHeaders(), body:JSON.stringify({ prefixes:paths })
     }).then(function(r){ if(!r.ok) throw new Error("delete "+r.status); return r.json(); });
   }
-  function publicUrl(path){
-    return STORAGE+"/object/public/"+STORAGE_BUCKET+"/"+path.split("/").map(encodeURIComponent).join("/");
+  /* Private bucket: ask Supabase for a short-lived signed link (checked against the
+     user's site access) instead of a permanent public URL. */
+  function signedUrl(path){
+    return fetch(STORAGE+"/object/sign/"+STORAGE_BUCKET+"/"+path.split("/").map(encodeURIComponent).join("/"),{
+      method:"POST", headers:sbHeaders(), body:JSON.stringify({ expiresIn:300 })
+    }).then(function(r){ if(!r.ok) throw new Error("sign "+r.status); return r.json(); })
+      .then(function(d){ var u=d.signedURL||d.signedUrl; if(!u) throw new Error("no link"); return /^https?:/.test(u)?u:STORAGE+(u.charAt(0)==="/"?"":"/")+u; });
+  }
+  function viewRecord(path){
+    var w=window.open("about:blank","_blank");          // open now so the popup isn't blocked
+    if(w){ try{ w.document.title="Opening invoice\u2026"; w.document.body.innerHTML='<p style="font-family:sans-serif;padding:20px">Opening invoice\u2026</p>'; }catch(e){} }
+    signedUrl(path).then(function(u){ if(w) w.location.href=u; else location.href=u; })
+      .catch(function(err){ if(w) w.close(); alert("Could not open this invoice. You may not have access to this site, or your session expired \u2014 try Refresh."); console.error(err); });
   }
   function fmtBytes(n){
     if(n>=1048576) return (n/1048576).toFixed(1)+" MB";
@@ -1198,10 +1208,13 @@
           '<div class="record-meta"><div class="record-name" title="'+esc(f.name)+'">'+esc(label)+'</div>'+
           '<div class="record-sub">'+sub+'</div></div>'+
           '<div class="record-actions">'+
-          '<a class="btn-ghost" href="'+publicUrl(path)+'" target="_blank" rel="noopener">View</a>'+
+          '<button class="btn-ghost" data-view="'+esc(path)+'">View</button>'+
           '<button class="btn-ghost danger" data-path="'+esc(path)+'">Remove</button>'+
           '</div></div>';
       }).join("");
+      Array.prototype.forEach.call(list.querySelectorAll("[data-view]"),function(b){
+        b.addEventListener("click",function(){ viewRecord(b.getAttribute("data-view")); });
+      });
       Array.prototype.forEach.call(list.querySelectorAll("[data-path]"),function(b){
         b.addEventListener("click",function(){ removeRecord(b.getAttribute("data-path")); });
       });
