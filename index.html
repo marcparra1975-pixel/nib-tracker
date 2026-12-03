@@ -197,6 +197,12 @@
   .pbar.over > span{ background:var(--brass); }
   .pct{ font-size:12px; color:var(--ink-soft); margin-top:3px; }
   table.ledger td.neg{ color:var(--danger); }
+  .att-opts{ display:flex; gap:18px; flex-wrap:wrap; margin:8px 0 0; font-size:13px; }
+  .att-opts label{ display:flex; gap:6px; align-items:center; cursor:pointer; }
+  .att-group{ margin:10px 0 4px; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; }
+  .att-group .badge{ margin-left:6px; }
+  .att-old{ color:var(--ink-soft); text-decoration:line-through; margin-right:4px; }
+  .att-new{ font-weight:700; }
   .nib-note{ font-size:12px; color:var(--ink-soft); margin:12px 0 0; }
   .nib-form{ border:1px solid var(--brass); background:linear-gradient(180deg,var(--brass-soft),var(--paper-2));
     border-radius:12px; padding:16px 18px; margin:0 0 16px; }
@@ -571,16 +577,24 @@
         <div class="field"><label for="nib-search">Search</label><input type="search" id="nib-search" placeholder="NSN or product" autocomplete="off" /></div>
         <button class="btn-ghost" id="nib-csv">&#8595; CSV</button>
         <button class="btn-ghost" id="nib-add">&#43; Add product</button>
+        <button class="btn-ghost" id="nib-import">&#8679; Import / update</button>
       </div>
 
       <div class="nib-form" id="att-panel" hidden>
-        <h3>Load products from Attestation Form &mdash; <span class="records-site-name"></span></h3>
-        <p class="cap" style="margin:4px 0 10px;">Upload this site&rsquo;s Attestation Form (.xlsx or .csv), or copy the rows from Excel and paste them below. Columns needed: <b>NSN</b>, <b>Description</b>, <b>Annual qty</b> (estimated annual usage); Pack size, Unit and Producing NPA are picked up if present. Duplicate NSNs are combined.</p>
+        <h3>Import or update products &mdash; <span class="records-site-name"></span></h3>
+        <p class="cap" style="margin:4px 0 10px;">Upload this site&rsquo;s Attestation Form (.xlsx or .csv), or copy the rows from Excel and paste them below. Columns needed: <b>NSN</b>, <b>Description</b>, <b>Annual qty</b> (estimated annual usage); Pack size, Unit and Producing NPA are picked up if present. Duplicate NSNs are combined.
+          Re-importing a revised form updates quantities and adds new NSNs &mdash; nothing is deleted.
+          <a href="#" id="att-template">Download blank template (.xlsx)</a></p>
         <div class="grid">
           <div class="field c6"><label for="att-file">Attestation file</label><input type="file" id="att-file" accept=".xlsx,.xls,.csv" /></div>
           <div class="field c12"><label for="att-paste">&hellip;or paste rows</label><textarea id="att-paste" rows="4" style="width:100%;font:inherit;font-size:13px;padding:8px;border:1px solid var(--rule);border-radius:8px;" placeholder="7930-01-380-8406&#9;Finish, Floor, Spray Buff, High Gloss, 5 gal&#9;40&#9;1 PA/PA&#9;PAIL"></textarea>
             <button class="btn-ghost" id="att-paste-go" type="button" style="margin-top:6px;">Read pasted rows</button></div>
-          <div class="c12"><div class="record-status" id="att-msg"></div><div id="att-preview" style="margin-top:8px;"></div></div>
+          <div class="c12"><div class="record-status" id="att-msg"></div>
+            <div class="att-opts" id="att-opts" hidden>
+              <label><input type="checkbox" id="att-opt-update" checked /> Update changed quantities &amp; details</label>
+              <label><input type="checkbox" id="att-opt-flag" checked /> Flag products not on this form</label>
+            </div>
+            <div id="att-preview" style="margin-top:8px;"></div></div>
           <div class="c12 nib-form-actions">
             <button class="btn-add" id="att-import" disabled>Import products</button>
             <button class="btn-ghost" id="att-cancel" type="button">Cancel</button>
@@ -1756,7 +1770,7 @@
   }
   /* ---------- Load products from a site's Attestation Form (.xlsx / .csv / pasted rows) ---------- */
   var attRows=[];
-  function attOpen(){ Array.prototype.forEach.call(document.querySelectorAll(".records-site-name"),function(el){ el.textContent=activeName(); }); $("att-panel").hidden=false; $("att-msg").textContent=""; $("att-preview").innerHTML=""; $("att-import").disabled=true; attRows=[];
+  function attOpen(){ Array.prototype.forEach.call(document.querySelectorAll(".records-site-name"),function(el){ el.textContent=activeName(); }); $("att-panel").hidden=false; $("att-msg").textContent=""; $("att-preview").innerHTML=""; $("att-import").disabled=true; $("att-import").textContent="Import products"; $("att-opts").hidden=true; attRows=[]; attPlan=null; $("att-file").value=""; $("att-paste").value="";
     $("att-panel").scrollIntoView({behavior:"smooth",block:"start"}); }
   function attClose(){ $("att-panel").hidden=true; attRows=[]; $("att-file").value=""; $("att-paste").value=""; }
   function attNsn(v){
@@ -1793,15 +1807,61 @@
     return order.map(function(k,i){ var x=byNsn[k];
       x.line_no=i+1; x.notes=x.parts.length>1?(x.parts.length+" Attestation lines combined ("+x.parts.join(" + ")+")"):null; delete x.parts; return x; });
   }
+  var ATT_FLAG="Not on current Attestation";
+  var attPlan=null;
+  function attDiff(rows){
+    var all=(nibProducts||[]).concat(nibArchived||[]), byKey={};
+    all.forEach(function(p){ byKey[nibNorm(p.nsn)]=p; });
+    var seen={}, plan={ add:[], change:[], same:[], manual:[], restore:[], missing:[] };
+    rows.forEach(function(r){
+      var k=nibNorm(r.nsn), p=byKey[k]; seen[k]=true;
+      if(!p){ plan.add.push(r); return; }
+      var src=p.source||"Attestation";
+      if(src!=="Attestation" && src!==ATT_FLAG){ plan.manual.push({ r:r, p:p }); return; }
+      var diffs=[];
+      if(Number(p.annual_qty)!==Number(r.annual_qty)) diffs.push(["Annual qty",nibFmt(p.annual_qty),nibFmt(r.annual_qty)]);
+      if(r.description && String(p.description||"")!==r.description) diffs.push(["Description",p.description||"",r.description]);
+      if(r.pack_size && String(p.pack_size||"")!==r.pack_size) diffs.push(["Pack",p.pack_size||"",r.pack_size]);
+      if(r.unit && String(p.unit||"")!==r.unit) diffs.push(["Unit",p.unit||"",r.unit]);
+      if(r.producing_npa && String(p.producing_npa||"")!==r.producing_npa) diffs.push(["NPA",p.producing_npa||"",r.producing_npa]);
+      var item={ r:r, p:p, diffs:diffs };
+      if(p.archived_at) plan.restore.push(item);
+      else if(diffs.length || src===ATT_FLAG) plan.change.push(item);
+      else plan.same.push(item);
+    });
+    (nibProducts||[]).forEach(function(p){
+      if(!seen[nibNorm(p.nsn)] && (p.source||"Attestation")==="Attestation") plan.missing.push(p);
+    });
+    return plan;
+  }
   function attShow(rows,src){
-    attRows=rows;
-    if(!rows.length){ $("att-msg").style.color="var(--danger)"; $("att-msg").textContent="No NSN rows found in "+src+". The form needs an NSN column (e.g. 7930-01-380-8406)."; $("att-import").disabled=true; $("att-preview").innerHTML=""; return; }
-    var total=rows.reduce(function(s,r){ return s+r.annual_qty; },0);
+    attRows=rows; attPlan=null;
+    if(!rows.length){ $("att-msg").style.color="var(--danger)"; $("att-msg").textContent="No NSN rows found in "+src+". The form needs an NSN column (e.g. 7930-01-380-8406)."; $("att-import").disabled=true; $("att-preview").innerHTML=""; $("att-opts").hidden=true; return; }
+    var plan=attPlan=attDiff(rows), total=rows.reduce(function(s,r){ return s+r.annual_qty; },0);
+    var hasExisting=(nibProducts||[]).length+(nibArchived||[]).length>0;
     $("att-msg").style.color="var(--ink-soft)";
-    $("att-msg").textContent="Found "+rows.length+" products ("+nibFmt(total)+" annual units) in "+src+". Check the preview, then import.";
-    $("att-preview").innerHTML='<div class="table-scroll" style="max-height:260px;overflow:auto;"><table class="ledger"><thead><tr><th>#</th><th>NSN</th><th>Description</th><th class="r">Annual qty</th><th>Pack</th><th>Unit</th></tr></thead><tbody>'+
-      rows.map(function(r){ return '<tr><td class="num">'+r.line_no+'</td><td class="num">'+esc(r.nsn)+'</td><td>'+esc(r.description)+(r.notes?'<div class="meta">'+esc(r.notes)+'</div>':'')+'</td><td class="r num">'+nibFmt(r.annual_qty)+'</td><td>'+esc(r.pack_size)+'</td><td>'+esc(r.unit)+'</td></tr>'; }).join("")+'</tbody></table></div>';
+    $("att-msg").textContent="Found "+rows.length+" products ("+nibFmt(total)+" annual units) in "+src+". "+
+      (hasExisting ? plan.add.length+" new · "+(plan.change.length+plan.restore.length)+" to update · "+plan.same.length+" unchanged · "+plan.missing.length+" not on this form. Check the preview, then import."
+                   : "Check the preview, then import.");
+    $("att-opts").hidden=!hasExisting;
+    var head='<div class="table-scroll" style="max-height:300px;overflow:auto;"><table class="ledger"><thead><tr><th>NSN</th><th>Description</th><th class="r">Annual qty</th><th>What happens</th></tr></thead><tbody>';
+    function grp(title,cls,n){ return n?'<tr><td colspan="4"><div class="att-group">'+title+'<span class="badge '+cls+'">'+n+'</span></div></td></tr>':''; }
+    function chg(d){ return d.map(function(x){ return esc(x[0])+': <span class="att-old">'+esc(x[1])+'</span><span class="att-new">'+esc(x[2])+'</span>'; }).join('<br>'); }
+    var html=head;
+    html+=grp("New — will be added","st-complete",plan.add.length)+plan.add.map(function(r){
+      return '<tr><td class="num">'+esc(r.nsn)+'</td><td>'+esc(r.description)+(r.notes?'<div class="meta">'+esc(r.notes)+'</div>':'')+'</td><td class="r num">'+nibFmt(r.annual_qty)+'</td><td>Add</td></tr>'; }).join("");
+    html+=grp("Changed — will be updated","st-ontrack",plan.change.length+plan.restore.length)+plan.change.concat(plan.restore).map(function(x){
+      var what=(x.p.archived_at?'Restore from archive<br>':'')+((x.p.source===ATT_FLAG)?'Back on Attestation<br>':'')+chg(x.diffs);
+      return '<tr><td class="num">'+esc(x.r.nsn)+'</td><td>'+esc(x.r.description||x.p.description)+'</td><td class="r num">'+nibFmt(x.r.annual_qty)+'</td><td>'+(what||'Update')+'</td></tr>'; }).join("");
+    html+=grp("Not on this form — kept, flagged","st-unplanned",plan.missing.length)+plan.missing.map(function(p){
+      return '<tr><td class="num">'+esc(p.nsn)+'</td><td>'+esc(p.description)+'</td><td class="r num">'+nibFmt(p.annual_qty)+'</td><td>Flag &ldquo;'+ATT_FLAG+'&rdquo; (not deleted)</td></tr>'; }).join("");
+    html+=grp("Added manually — left as is","st-added",plan.manual.length)+plan.manual.map(function(x){
+      return '<tr><td class="num">'+esc(x.p.nsn)+'</td><td>'+esc(x.p.description)+'<div class="meta">'+esc(x.p.source)+' · form says '+nibFmt(x.r.annual_qty)+'; use Edit to change</div></td><td class="r num">'+nibFmt(x.p.annual_qty)+'</td><td>No change</td></tr>'; }).join("");
+    html+=grp("Unchanged","st-noreq",plan.same.length)+plan.same.map(function(x){
+      return '<tr><td class="num">'+esc(x.r.nsn)+'</td><td>'+esc(x.p.description)+'</td><td class="r num">'+nibFmt(x.p.annual_qty)+'</td><td class="meta">No change</td></tr>'; }).join("");
+    $("att-preview").innerHTML=html+'</tbody></table></div>';
     $("att-import").disabled=false;
+    $("att-import").textContent=hasExisting?"Apply import":"Import products";
   }
   function attFromFile(f){
     if(!f) return;
@@ -1821,23 +1881,67 @@
     attShow(attParse(grid),"the pasted rows");
   }
   function attImport(){
-    if(!attRows.length) return;
-    var target=currentSite, b=$("att-import"); b.disabled=true; b.textContent="Importing…";
+    if(!attRows.length||!attPlan) return;
+    var target=currentSite, b=$("att-import"), label=b.textContent, plan=attPlan;
+    var doUpdate=$("att-opt-update").checked||$("att-opts").hidden, doFlag=$("att-opt-flag").checked&&!$("att-opts").hidden;
+    b.disabled=true; b.textContent="Saving…";
     /* carry over part #s and match words for the same NSNs from the template site, when this login can read it */
-    var pTpl=(target!==TEMPLATE_SITE && SITES.indexOf(TEMPLATE_SITE)>=0)
+    var pTpl=(plan.add.length && target!==TEMPLATE_SITE && SITES.indexOf(TEMPLATE_SITE)>=0)
       ? fetch(NIB_REST+"?select=nsn,alt_codes,match_words&site=eq."+encodeURIComponent(TEMPLATE_SITE),{headers:sbHeaders()}).then(function(r){ return r.ok?r.json():[]; }).catch(function(){ return []; })
       : Promise.resolve([]);
+    var now=new Date().toISOString(), done={add:0,upd:0,flag:0};
     pTpl.then(function(tpl){
       var map={}; (tpl||[]).forEach(function(t){ map[nibNorm(t.nsn)]=t; });
-      var now=new Date().toISOString();
-      var out=attRows.map(function(r){ var t=map[nibNorm(r.nsn)]||{};
-        return { site:target, line_no:r.line_no, nsn:r.nsn, description:r.description||r.nsn, annual_qty:r.annual_qty,
+      var maxLine=(nibProducts||[]).concat(nibArchived||[]).reduce(function(m,p){ return Math.max(m,Number(p.line_no)||0); },0);
+      var out=plan.add.map(function(r,i){ var t=map[nibNorm(r.nsn)]||{};
+        return { site:target, line_no:maxLine?maxLine+i+1:r.line_no, nsn:r.nsn, description:r.description||r.nsn, annual_qty:r.annual_qty,
           pack_size:r.pack_size, unit:r.unit||"CASE", producing_npa:r.producing_npa, source:"Attestation", notes:r.notes,
           alt_codes:t.alt_codes||[], match_words:t.match_words||null, updated_at:now }; });
-      return nibWrite("POST","",out);
-    }).then(function(){ b.textContent="Import products"; attClose(); nibProducts=null; loadNib(); })
-      .catch(function(err){ b.disabled=false; b.textContent="Import products"; $("att-msg").style.color="var(--danger)"; $("att-msg").textContent="Import failed: "+err.message; console.error(err); });
+      return out.length ? nibWrite("POST","",out).then(function(){ done.add=out.length; }) : null;
+    }).then(function(){
+      var jobs=[];
+      if(doUpdate){
+        plan.change.concat(plan.restore).forEach(function(x){
+          var r=x.r, body={ annual_qty:r.annual_qty, source:"Attestation", updated_at:now };
+          if(r.description) body.description=r.description;
+          if(r.pack_size) body.pack_size=r.pack_size;
+          if(r.unit) body.unit=r.unit;
+          if(r.producing_npa) body.producing_npa=r.producing_npa;
+          if(r.notes && (!x.p.notes || /Attestation lines combined/.test(x.p.notes))) body.notes=r.notes;
+          if(x.p.archived_at){ body.archived_at=null; body.archived_by=null; }
+          jobs.push(function(){ return nibWrite("PATCH","?id=eq."+encodeURIComponent(x.p.id),body).then(function(){ done.upd++; }); });
+        });
+      }
+      if(doFlag){
+        plan.missing.forEach(function(p){
+          jobs.push(function(){ return nibWrite("PATCH","?id=eq."+encodeURIComponent(p.id),{ source:ATT_FLAG, updated_at:now }).then(function(){ done.flag++; }); });
+        });
+      }
+      /* a few at a time so a long list doesn't flood the connection */
+      var i=0;
+      function next(){ if(i>=jobs.length) return Promise.resolve(); var batch=jobs.slice(i,i+8); i+=8;
+        return Promise.all(batch.map(function(f){ return f(); })).then(next); }
+      return next();
+    }).then(function(){
+      b.textContent=label; attClose(); nibProducts=null; loadNib();
+      var msg=[]; if(done.add) msg.push(done.add+" added"); if(done.upd) msg.push(done.upd+" updated"); if(done.flag) msg.push(done.flag+" flagged");
+      setTimeout(function(){ alert("Import complete: "+(msg.join(", ")||"no changes needed")+"."); },50);
+    }).catch(function(err){
+      b.disabled=false; b.textContent=label; $("att-msg").style.color="var(--danger)";
+      $("att-msg").textContent="Import stopped: "+err.message+(done.add||done.upd||done.flag?" (saved so far: "+done.add+" added, "+done.upd+" updated, "+done.flag+" flagged — you can run it again safely)":"");
+      console.error(err);
+    });
   }
+  function attTemplate(e){
+    if(e) e.preventDefault();
+    var aoa=[["NSN","Description","Annual Qty","Pack Size","Unit","Producing NPA"],
+             ["7930-01-380-8406","Finish, Floor, Spray Buff, High Gloss, Heavy Duty, RTU, 5 gal",40,"1 PA/PA","PAIL","The Lighthouse for the Blind"]];
+    if(typeof XLSX==="undefined"){ downloadBlob("﻿"+aoa.map(function(r){ return r.map(function(c){ c=String(c); return /[",]/.test(c)?'"'+c.replace(/"/g,'""')+'"':c; }).join(","); }).join("\r\n"),"NIB-Products-Template.csv","text/csv;charset=utf-8;"); return; }
+    var ws=XLSX.utils.aoa_to_sheet(aoa); ws["!cols"]=[{wch:18},{wch:60},{wch:11},{wch:11},{wch:8},{wch:32}];
+    var wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"NIB Products"); XLSX.writeFile(wb,"NIB-Products-Template.xlsx");
+  }
+  $("att-template").addEventListener("click",attTemplate);
+  $("nib-import").addEventListener("click",function(){ if(!nibProducts){ alert("Products are still loading — try again in a moment."); return; } attOpen(); });
   $("att-file").addEventListener("change",function(){ attFromFile(this.files&&this.files[0]); });
   $("att-paste-go").addEventListener("click",attFromPaste);
   $("att-import").addEventListener("click",attImport);
