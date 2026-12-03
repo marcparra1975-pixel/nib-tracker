@@ -203,6 +203,26 @@
   .att-group .badge{ margin-left:6px; }
   .att-old{ color:var(--ink-soft); text-decoration:line-through; margin-right:4px; }
   .att-new{ font-weight:700; }
+  /* ---------- invoice import (paste from Copilot) ---------- */
+  .inv-open{ width:100%; margin-top:8px; justify-content:center; padding:10px 14px; font-size:14px; }
+  .inv-steps{ font-size:13px; color:var(--ink-soft); margin:0 0 12px; line-height:1.7; }
+  .inv-steps b{ color:var(--ink); }
+  .inv-panel textarea{ width:100%; font:inherit; font-size:13px; padding:8px; border:1px solid var(--rule); border-radius:8px; }
+  table.inv-table{ min-width:1240px; }
+  table.inv-table td{ padding:6px 6px; vertical-align:middle; }
+  table.inv-table input, table.inv-table select{ font:inherit; font-size:13px; padding:5px 6px; border:1px solid var(--rule); border-radius:6px; width:100%; background:#fff; color:var(--ink); }
+  table.inv-table input[type=checkbox]{ width:auto; }
+  table.inv-table tr.off td{ opacity:.45; }
+  .mdot{ display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+  .m-green{ background:#2F8A43; } .m-yellow{ background:#D9A21B; } .m-red{ background:#B83A2C; }
+  .inv-how{ font-size:11px; color:var(--ink-soft); margin-top:3px; }
+  .inv-checks{ display:flex; flex-direction:column; gap:4px; margin:10px 0; font-size:13px; }
+  .inv-checks .ok{ color:var(--green); } .inv-checks .bad{ color:var(--danger); font-weight:600; } .inv-checks .warn{ color:#9C5B00; }
+  .inv-actions{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  .inv-actions .btn-add{ width:auto; padding:11px 22px; }
+  .pend-inv{ border:1px solid var(--rule); border-radius:10px; padding:10px 12px; margin:8px 0; background:var(--paper); }
+  .pend-head{ display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; font-weight:600; }
+  .pend-lines{ font-size:13px; color:var(--ink-soft); margin-top:6px; }
   .nib-note{ font-size:12px; color:var(--ink-soft); margin:12px 0 0; }
   .nib-form{ border:1px solid var(--brass); background:linear-gradient(180deg,var(--brass-soft),var(--paper-2));
     border-radius:12px; padding:16px 18px; margin:0 0 16px; }
@@ -407,8 +427,59 @@
 
       <div class="c12">
         <button class="btn-add" id="btn-add" disabled>Add to ledger</button>
+        <button class="btn-ghost inv-open" id="inv-open" type="button">&#8681; Import invoice lines (paste from Copilot)</button>
       </div>
     </div>
+  </section>
+
+  <section class="panel inv-panel" id="inv-panel" hidden>
+    <h2>Import invoice lines &mdash; <span class="inv-site"></span></h2>
+    <div class="inv-steps">
+      <b>1.</b> Open the invoice in Microsoft Copilot and paste this prompt
+      <button class="btn-ghost" id="inv-copy" type="button" style="padding:4px 10px;font-size:12px;">Copy Copilot prompt</button>
+      <span id="inv-copied" style="color:var(--green);"></span><br>
+      <b>2.</b> Copy Copilot&rsquo;s table and paste it below, then click <b>Read lines</b>.<br>
+      <b>3.</b> Check each line (green = matched NIB product, yellow = please confirm, red = not matched), then <b>Submit to ledger</b>.
+    </div>
+    <textarea id="inv-paste" rows="5" placeholder="Paste Copilot's table here (Date | Invoice # | Vendor | Item # / NSN | Description | Qty | Unit | Unit Price | Line Total)"></textarea>
+    <div class="inv-actions" style="margin-top:6px;"><button class="btn-ghost" id="inv-read" type="button">Read lines</button><span class="record-status" id="inv-msg" style="margin:0;"></span></div>
+    <div id="inv-review" hidden>
+      <div class="grid" style="margin-top:12px;">
+        <div class="field c3"><label for="inv-no">Invoice #</label><input type="text" id="inv-no" autocomplete="off" /></div>
+        <div class="field c3"><label for="inv-date">Invoice date</label><input type="date" id="inv-date" /></div>
+        <div class="field c3"><label for="inv-vendor">Vendor</label><input type="text" id="inv-vendor" autocomplete="off" /></div>
+        <div class="field c3"><label for="inv-total">Invoice total ($) &mdash; from the invoice</label><input type="number" id="inv-total" step="0.01" min="0" placeholder="optional check" /></div>
+      </div>
+      <div class="inv-checks" id="inv-checks"></div>
+      <div class="table-scroll" style="max-height:460px;overflow:auto;">
+        <table class="ledger inv-table">
+          <thead><tr>
+            <th style="width:30px;" title="Include this line">&#10003;</th>
+            <th style="width:230px;">NIB product match</th>
+            <th style="width:128px;">Date</th>
+            <th style="width:130px;">Item # / NSN</th>
+            <th style="min-width:300px;">Description</th>
+            <th class="r" style="width:70px;">Qty</th>
+            <th style="width:70px;">Unit</th>
+            <th class="r" style="width:90px;">Unit price</th>
+            <th class="r" style="width:96px;">Line total</th>
+          </tr></thead>
+          <tbody id="inv-rows"></tbody>
+        </table>
+      </div>
+      <label class="owner-only" style="margin-top:10px;font-size:13px;"><input type="checkbox" id="inv-req" /> Require owner approval for invoice imports at this site</label>
+      <div class="inv-actions">
+        <button class="btn-add" id="inv-submit" disabled>Submit to ledger</button>
+        <button class="btn-ghost" id="inv-cancel" type="button">Cancel</button>
+        <label id="inv-dup-wrap" hidden style="font-size:13px;"><input type="checkbox" id="inv-dup-ok" /> This invoice # is already in the ledger &mdash; enter these lines anyway</label>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="pend-panel" hidden>
+    <h2>Waiting for owner approval</h2>
+    <p class="cap">Invoice lines a site admin submitted. They don&rsquo;t count in totals or NIB Products until the owner approves them.</p>
+    <div id="pend-list"></div>
   </section>
 
   <section class="chart-panel">
@@ -1001,9 +1072,9 @@
                  uom:r.uom||"", vendor:r.vendor||"", qty:Number(r.qty)||0, price:Number(r.unit_price)||0,
                  archivedAt:r.archived_at||null, archivedBy:r.archived_by||"" };
       };
-      entries=rows.filter(function(r){ return !r.archived_at; }).map(map);
+      entries=rows.filter(function(r){ return !r.archived_at && r.status!=="pending"; }).map(map);
       archivedEntries=rows.filter(function(r){ return !!r.archived_at; }).map(map);
-      status("synced"); render(); renderArchived();
+      status("synced"); render(); renderArchived(); if(typeof loadPending==="function") loadPending();
     }).catch(function(err){ status("error"); console.error(err); });
   }
 
@@ -1139,7 +1210,7 @@
     var wrap=$("yearly-chart-wrap");
     wrap.innerHTML='<div class="chart-empty">Loading&hellip;</div>';
     return sbSelectAll(currentSite).then(function(rows){
-      yearlyEntries=rows.filter(function(r){ return !r.archived_at; }).map(function(r){ return { date:r.purchase_date, qty:Number(r.qty)||0, price:Number(r.unit_price)||0 }; });
+      yearlyEntries=rows.filter(function(r){ return !r.archived_at && r.status!=="pending"; }).map(function(r){ return { date:r.purchase_date, qty:Number(r.qty)||0, price:Number(r.unit_price)||0 }; });
       renderYearly();
     }).catch(function(err){
       wrap.innerHTML='<div class="chart-empty">Could not load the year comparison. Try Refresh.</div>';
@@ -1564,7 +1635,7 @@
     if(nibFirstFor===currentSite) return Promise.resolve(nibFirst);
     var url=REST+"?select=*&site=eq."+encodeURIComponent(currentSite)+"&order=purchase_date.asc&limit=200";
     return fetch(url,{headers:sbHeaders()}).then(function(r){ if(!r.ok) throw new Error("load "+r.status); return r.json(); })
-      .then(function(rows){ rows=(rows||[]).filter(function(r){ return !r.archived_at; }); nibFirst=(rows&&rows[0]&&rows[0].purchase_date)?String(rows[0].purchase_date).slice(0,10):null; nibFirstFor=currentSite; return nibFirst; });
+      .then(function(rows){ rows=(rows||[]).filter(function(r){ return !r.archived_at && r.status!=="pending"; }); nibFirst=(rows&&rows[0]&&rows[0].purchase_date)?String(rows[0].purchase_date).slice(0,10):null; nibFirstFor=currentSite; return nibFirst; });
   }
   function nibStatus(need,bought,expected){
     if(need<=0) return bought>0 ? "Unplanned Buy" : "No Req";
@@ -1593,7 +1664,7 @@
     })]).then(function(res){
       nibArchived=(res[0]||[]).filter(function(p){ return !!p.archived_at; });
       nibProducts=(res[0]||[]).filter(function(p){ return !p.archived_at; }); nibLoadedFor=currentSite;
-      nibPurchases=(res[1]||[]).filter(function(r){ return !r.archived_at; });
+      nibPurchases=(res[1]||[]).filter(function(r){ return !r.archived_at && r.status!=="pending"; });
       renderNibArchived();
       renderNib();
     }).catch(function(err){
@@ -1980,6 +2051,272 @@
   $("nib-to").addEventListener("change",loadNib);
   elNibSearch.addEventListener("input",function(){ if(nibProducts) renderNib(); });
   $("nib-csv").addEventListener("click",nibCSV);
+
+
+  /* =========================================================
+     INVOICE IMPORT (paste table from Microsoft Copilot)
+     Copilot reads the invoice; this screen matches each line to the
+     site's NIB products, checks totals and duplicates, and posts the
+     approved lines to the purchases table. Nothing saves until Submit.
+     ========================================================= */
+  var INV_PROMPT="Extract every line item from this invoice as a table with columns:\nDate | Invoice # | Vendor | Item # / NSN | Description | Qty | Unit | Unit Price | Line Total\nUse one row per line. Include the invoice total as a last row labeled TOTAL. No commentary.";
+  var invLines=[], invProducts=[], invDupRows=[], invRequire=false, invSuggestTotal=null;
+  function invNum(v){ var t=String(v==null?"":v).replace(/[$,\s]/g,""); if(/^\(.*\)$/.test(t)) t="-"+t.slice(1,-1); var n=parseFloat(t); return isNaN(n)?null:n; }
+  function invDate(v){
+    var t=String(v==null?"":v).trim(); if(!t) return "";
+    var m=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if(m) return m[1]+"-"+pad2(+m[2])+"-"+pad2(+m[3]);
+    m=t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/); if(m){ var y=+m[3]; if(y<100) y+=2000; return y+"-"+pad2(+m[1])+"-"+pad2(+m[2]); }
+    var d=new Date(t); if(!isNaN(d)) return d.getFullYear()+"-"+pad2(d.getMonth()+1)+"-"+pad2(d.getDate());
+    return "";
+  }
+  function invSplit(line){
+    if(line.indexOf("|")>=0){ var c=line.split("|").map(function(x){ return x.trim(); }); if(c[0]==="") c.shift(); if(c.length&&c[c.length-1]==="") c.pop(); return c; }
+    if(line.indexOf("\t")>=0) return line.split("\t").map(function(x){ return x.trim(); });
+    var out=[], cur="", q=false;
+    for(var i=0;i<line.length;i++){ var ch=line[i];
+      if(ch==='"'){ if(q&&line[i+1]==='"'){ cur+='"'; i++; } else q=!q; }
+      else if(ch===","&&!q){ out.push(cur.trim()); cur=""; } else cur+=ch; }
+    out.push(cur.trim()); return out;
+  }
+  function invParse(txt){
+    var grid=String(txt||"").split(/\r?\n/).map(function(l){ return l.replace(/ /g," "); })
+      .filter(function(l){ return l.trim() && !/^[\s|:\-+=]+$/.test(l); }).map(invSplit)
+      .map(function(r){ return r.map(function(c){ return c.replace(/^\*\*|\*\*$/g,"").trim(); }); });
+    var col={date:-1,inv:-1,vendor:-1,item:-1,desc:-1,qty:-1,unit:-1,price:-1,total:-1}, hi=-1;
+    for(var i=0;i<Math.min(grid.length,8);i++){
+      var hits=0, c2={date:-1,inv:-1,vendor:-1,item:-1,desc:-1,qty:-1,unit:-1,price:-1,total:-1};
+      grid[i].forEach(function(h,j){ var x=h.toLowerCase();
+        if(c2.total<0 && /total|amount|extended|ext\.? price/.test(x)){ c2.total=j; hits++; }
+        else if(c2.price<0 && /price|rate|cost/.test(x)){ c2.price=j; hits++; }
+        else if(c2.inv<0 && /invoice|inv\s*#|inv\.? no/.test(x)){ c2.inv=j; hits++; }
+        else if(c2.date<0 && /date/.test(x)){ c2.date=j; hits++; }
+        else if(c2.vendor<0 && /vendor|supplier|seller|distributor/.test(x)){ c2.vendor=j; hits++; }
+        else if(c2.qty<0 && /qty|quant|shipped|ordered/.test(x)){ c2.qty=j; hits++; }
+        else if(c2.unit<0 && /^unit$|uom|u\/m|unit of|issue|^um$|^u\/i$/.test(x)){ c2.unit=j; hits++; }
+        else if(c2.item<0 && /item|nsn|part|sku|stock|mfg|catalog|product\s*#|code/.test(x)){ c2.item=j; hits++; }
+        else if(c2.desc<0 && /desc|product|name/.test(x)){ c2.desc=j; hits++; }
+      });
+      if(hits>=3){ col=c2; hi=i; break; }
+    }
+    if(hi<0) col={date:0,inv:1,vendor:2,item:3,desc:4,qty:5,unit:6,price:7,total:8};
+    var g=function(r,k){ return col[k]>=0 && col[k]<r.length ? r[col[k]] : ""; };
+    var head={ inv:"", date:"", vendor:"" }, lines=[]; invSuggestTotal=null;
+    grid.slice(hi+1).forEach(function(r){
+      var item=g(r,"item"), desc=g(r,"desc"), qty=invNum(g(r,"qty")), price=invNum(g(r,"price")), tot=invNum(g(r,"total"));
+      var label=(item+" "+desc+" "+r.join(" ")).toLowerCase();
+      if(qty==null && /\b(grand\s*)?total\b/.test(label) && !/sub/.test(label)){ var t=tot!=null?tot:invNum(r.filter(function(c){ return invNum(c)!=null; }).pop()); if(t!=null) invSuggestTotal=t; return; }
+      if(qty==null && /subtotal|sales tax|^tax|freight|shipping|fuel/.test(label)) return;
+      if(!item && !desc) return;
+      if(!head.inv && g(r,"inv")) head.inv=g(r,"inv");
+      if(!head.date && invDate(g(r,"date"))) head.date=invDate(g(r,"date"));
+      if(!head.vendor && g(r,"vendor")) head.vendor=g(r,"vendor");
+      if(price==null && tot!=null && qty) price=Math.round(tot/qty*10000)/10000;
+      lines.push({ inc:true, date:invDate(g(r,"date")), item:item, desc:desc, qty:qty==null?0:qty, unit:g(r,"unit"),
+                   price:price==null?0:price, total:tot, matchId:"", how:"none" });
+    });
+    return { head:head, lines:lines };
+  }
+  function invMatch(line){
+    var item=nibNorm(line.item), descN=nibNorm(line.desc), best=null, how="none";
+    invProducts.forEach(function(p){ if(best) return;
+      var keys=[nibNorm(p.nsn)].concat((p.alt_codes||[]).map(nibNorm).filter(function(k){ return k.length>=5; }));
+      if(item && keys.indexOf(item)>=0){ best=p; how=(item===nibNorm(p.nsn))?"nsn":"code"; }
+    });
+    if(!best) invProducts.forEach(function(p){ if(best) return; var k=nibNorm(p.nsn);
+      if((item&&item.indexOf(k)>=0)||descN.indexOf(k)>=0){ best=p; how="nsn"; } });
+    if(!best){
+      var toks=nibTokens(line.desc), bestN=-1;
+      invProducts.forEach(function(p){ nibParseWords(p.match_words).forEach(function(rule){
+        if(rule.need.length>bestN && nibRuleHit(rule,toks)){ best=p; bestN=rule.need.length; how="words"; } }); });
+    }
+    if(!best){
+      var a=nibTokens(line.desc).filter(function(t){ return t.length>=3 && !/^\d+$/.test(t); }), bestS=0;
+      if(a.length) invProducts.forEach(function(p){
+        var b=nibTokens(p.description).filter(function(t){ return t.length>=3 && !/^\d+$/.test(t); }); if(!b.length) return;
+        var hit=a.filter(function(t){ return b.some(function(u){ return u===t || (t.length>=5&&u.indexOf(t)===0) || (u.length>=5&&t.indexOf(u)===0); }); }).length;
+        var sc=hit/Math.min(a.length,b.length);
+        if(sc>bestS){ bestS=sc; best=p; } });
+      if(best && bestS>=0.6) how="similar"; else best=null;
+    }
+    line.matchId=best?String(best.id):""; line.how=best?how:"none";
+    if(!best) line.inc=false;                               // non-NIB lines start unticked
+  }
+  function invColor(l){ return !l.matchId?"red":(l.how==="nsn"||l.how==="code"||l.how==="manual")?"green":"yellow"; }
+  function invHowText(l){
+    return {nsn:"NSN matched", code:"Mfg / part # matched", words:"Matched by product words — please confirm",
+            similar:"Similar description — please confirm", manual:"Confirmed", none:"Not an NIB product on this site's list"}[l.how]||"";
+  }
+  function invProductOptions(sel){
+    return '<option value="">— Not an NIB product —</option>'+invProducts.map(function(p){
+      return '<option value="'+esc(p.id)+'"'+(String(p.id)===sel?" selected":"")+'>'+esc(p.nsn+" — "+String(p.description||"").slice(0,48))+'</option>'; }).join("");
+  }
+  function invRender(){
+    $("inv-rows").innerHTML=invLines.map(function(l,i){
+      var lt=(Number(l.qty)||0)*(Number(l.price)||0), c=invColor(l);
+      return '<tr data-i="'+i+'"'+(l.inc?'':' class="off"')+'>'+
+        '<td><input type="checkbox" data-f="inc"'+(l.inc?' checked':'')+' /></td>'+
+        '<td><span class="mdot m-'+c+'"></span><select data-f="matchId" style="width:calc(100% - 18px);">'+invProductOptions(l.matchId)+'</select><div class="inv-how" data-how>'+esc(invHowText(l))+'</div></td>'+
+        '<td><input type="date" data-f="date" value="'+esc(l.date)+'" /></td>'+
+        '<td><input type="text" data-f="item" value="'+esc(l.item)+'" /></td>'+
+        '<td><input type="text" data-f="desc" value="'+esc(l.desc)+'" /></td>'+
+        '<td><input type="number" data-f="qty" step="any" value="'+esc(l.qty)+'" style="text-align:right;" /></td>'+
+        '<td><input type="text" data-f="unit" value="'+esc(l.unit)+'" /></td>'+
+        '<td><input type="number" data-f="price" step="0.01" value="'+esc(l.price)+'" style="text-align:right;" /></td>'+
+        '<td class="r num" data-lt>'+money(lt)+(l.total!=null&&Math.abs(l.total-lt)>0.05?'<div class="inv-how" style="color:var(--danger);">invoice: '+money(l.total)+'</div>':'')+'</td></tr>';
+    }).join("");
+    invChecks();
+  }
+  function invRowUpdate(tr){
+    var i=+tr.getAttribute("data-i"), l=invLines[i], lt=(Number(l.qty)||0)*(Number(l.price)||0);
+    tr.className=l.inc?"":"off";
+    tr.querySelector(".mdot").className="mdot m-"+invColor(l);
+    tr.querySelector("[data-how]").textContent=invHowText(l);
+    tr.querySelector("[data-lt]").innerHTML=money(lt)+(l.total!=null&&Math.abs(l.total-lt)>0.05?'<div class="inv-how" style="color:var(--danger);">invoice: '+money(l.total)+'</div>':'');
+    invChecks();
+  }
+  function invChecks(){
+    var inc=invLines.filter(function(l){ return l.inc; }), sum=inc.reduce(function(s,l){ return s+(Number(l.qty)||0)*(Number(l.price)||0); },0);
+    var all=invLines.reduce(function(s,l){ return s+(Number(l.qty)||0)*(Number(l.price)||0); },0);
+    var out=[], block=false, invNo=$("inv-no").value.trim(), total=invNum($("inv-total").value);
+    var g=inc.filter(function(l){ return invColor(l)==="green"; }).length, y=inc.filter(function(l){ return invColor(l)==="yellow"; }).length, r=inc.filter(function(l){ return invColor(l)==="red"; }).length;
+    out.push('<div>'+inc.length+' of '+invLines.length+' lines selected · '+money(sum)+' · <span class="mdot m-green"></span>'+g+' matched <span class="mdot m-yellow"></span>'+y+' to confirm <span class="mdot m-red"></span>'+r+' not NIB</div>');
+    if(total!=null){
+      if(Math.abs(total-all)<=0.05) out.push('<div class="ok">✔ All lines add up to the invoice total ('+money(total)+').</div>');
+      else out.push('<div class="warn">⚠ All lines add up to '+money(all)+' but the invoice total is '+money(total)+' (difference '+money(total-all)+'). Tax, freight or a missed line?</div>');
+    } else out.push('<div class="warn">Enter the invoice total above to check that every line was read.</div>');
+    var math=invLines.filter(function(l){ return l.total!=null && Math.abs(l.total-(Number(l.qty)||0)*(Number(l.price)||0))>0.05; }).length;
+    if(math) out.push('<div class="warn">⚠ '+math+' line'+(math>1?'s':'')+' where qty × price doesn’t equal the line total on the invoice — check them (shown in red).</div>');
+    if(!invNo){ out.push('<div class="bad">✖ Enter the invoice #.</div>'); block=true; }
+    if(invDupRows.length){
+      out.push('<div class="bad">✖ Invoice '+esc(invNo)+' is already in this site’s ledger ('+invDupRows.length+' line'+(invDupRows.length>1?'s':'')+', entered '+esc(fmtDate(String(invDupRows[0].purchase_date)))+').</div>');
+      $("inv-dup-wrap").hidden=false; if(!$("inv-dup-ok").checked) block=true;
+    } else { $("inv-dup-wrap").hidden=true; $("inv-dup-ok").checked=false; }
+    var bad=inc.filter(function(l){ return !(l.date||$("inv-date").value) || !(Number(l.qty)>0) || !String(l.desc||l.item).trim(); }).length;
+    if(bad){ out.push('<div class="bad">✖ '+bad+' selected line'+(bad>1?'s are':' is')+' missing a date, quantity or description.</div>'); block=true; }
+    if(y) out.push('<div class="warn">Yellow lines: pick the right product (or “Not an NIB product”) so they count correctly.</div>');
+    if(!inc.length) block=true;
+    var pend=invRequire && !IS_OWNER;
+    $("inv-checks").innerHTML=out.join("");
+    $("inv-submit").disabled=block;
+    $("inv-submit").textContent=pend?"Submit for owner approval":"Submit to ledger";
+  }
+  var invDupTimer=null;
+  function invCheckDup(){
+    clearTimeout(invDupTimer);
+    invDupTimer=setTimeout(function(){
+      var no=$("inv-no").value.trim(); if(!no){ invDupRows=[]; invChecks(); return; }
+      fetch(REST+"?select=id,purchase_date,status&site=eq."+encodeURIComponent(currentSite)+"&invoice_no=eq."+encodeURIComponent(no)+"&archived_at=is.null",{headers:sbHeaders()})
+        .then(function(r){ return r.ok?r.json():[]; }).then(function(rows){ invDupRows=rows||[]; invChecks(); }).catch(function(){ invDupRows=[]; invChecks(); });
+    },350);
+  }
+  function invOpen(){
+    Array.prototype.forEach.call(document.querySelectorAll(".inv-site"),function(el){ el.textContent=activeName(); });
+    $("inv-panel").hidden=false; $("inv-review").hidden=true; $("inv-msg").textContent=""; $("inv-paste").value=""; invLines=[]; invDupRows=[];
+    $("inv-panel").scrollIntoView({behavior:"smooth",block:"start"});
+    fetch(SB_URL+"/rest/v1/sites?select=require_approval&site=eq."+encodeURIComponent(currentSite),{headers:sbHeaders()})
+      .then(function(r){ return r.ok?r.json():[]; }).then(function(rows){ invRequire=!!(rows&&rows[0]&&rows[0].require_approval); $("inv-req").checked=invRequire; })
+      .catch(function(){ invRequire=false; });
+  }
+  function invClose(){ $("inv-panel").hidden=true; invLines=[]; $("inv-paste").value=""; }
+  function invRead(){
+    var parsed=invParse($("inv-paste").value);
+    if(!parsed.lines.length){ $("inv-msg").style.color="var(--danger)"; $("inv-msg").textContent="No invoice lines found. Paste the table Copilot made (with its header row)."; $("inv-review").hidden=true; return; }
+    $("inv-msg").style.color="var(--ink-soft)"; $("inv-msg").textContent="Reading…";
+    var site=currentSite;
+    var pP=(nibProducts && nibLoadedFor===site) ? Promise.resolve(nibProducts) : nibLoadProducts().then(function(rows){ return (rows||[]).filter(function(p){ return !p.archived_at; }); });
+    pP.catch(function(){ return []; }).then(function(prods){
+      invProducts=prods||[];
+      invLines=parsed.lines; invLines.forEach(invMatch);
+      $("inv-no").value=parsed.head.inv||""; $("inv-date").value=parsed.head.date||(invLines[0]&&invLines[0].date)||"";
+      $("inv-vendor").value=parsed.head.vendor||""; $("inv-total").value=invSuggestTotal!=null?invSuggestTotal.toFixed(2):"";
+      $("inv-msg").textContent="Read "+invLines.length+" line"+(invLines.length>1?"s":"")+(invProducts.length?"":" — this site has no NIB product list yet, so nothing could be matched")+".";
+      $("inv-review").hidden=false; invRender(); invCheckDup();
+    });
+  }
+  function invSubmit(){
+    var b=$("inv-submit"); if(b.disabled) return;
+    var invNo=$("inv-no").value.trim(), hDate=$("inv-date").value, vendor=$("inv-vendor").value.trim();
+    var pend=invRequire && !IS_OWNER, byId={}; invProducts.forEach(function(p){ byId[String(p.id)]=p; });
+    var rows=invLines.filter(function(l){ return l.inc; }).map(function(l){
+      var p=byId[l.matchId], item=String(l.item||"").trim(), desc=String(l.desc||"").trim()||item;
+      if(p && item && nibNorm(item)!==nibNorm(p.nsn)) desc+=" (Mfg "+item+")";
+      return { site:currentSite, purchase_date:l.date||hDate, product:desc, item_no:p?p.nsn:item, uom:String(l.unit||"").trim(),
+               vendor:vendor, qty:Number(l.qty)||0, unit_price:Number(l.price)||0, invoice_no:invNo, status:pend?"pending":"approved" };
+    });
+    b.disabled=true; b.textContent="Saving…"; status("saving");
+    fetch(REST,{method:"POST",headers:sbHeaders({"Prefer":"return=representation"}),body:JSON.stringify(rows)})
+      .then(function(r){ if(!r.ok) return r.text().then(function(t){ throw new Error(r.status+" "+t); }); return r.json(); })
+      .then(function(saved){
+        var nPend=(saved||[]).filter(function(x){ return x.status==="pending"; }).length;
+        invClose(); nibProducts=null;
+        var ys=rows.map(function(x){ return fyOf(x.purchase_date); }); if(ys.length && ys.indexOf(currentYear)<0){ currentYear=ys[0]; fillYears(); }
+        loadEntries();
+        setTimeout(function(){ alert(nPend ? rows.length+" line(s) from invoice "+invNo+" sent for owner approval. They’ll count once approved."
+                                         : rows.length+" line(s) from invoice "+invNo+" added to the ledger."); },60);
+      }).catch(function(err){
+        status("error"); b.disabled=false; invChecks(); console.error(err);
+        var m=String(err.message||"");
+        $("inv-msg").style.color="var(--danger)";
+        $("inv-msg").textContent=/invoice_no|status|column/i.test(m) ? "The ledger needs a one-time setup for invoice imports. Run invoice_import_setup.sql in Supabase, then try again."
+                                                                     : "Could not save: "+m;
+        $("inv-msg").scrollIntoView({behavior:"smooth",block:"center"});
+      });
+  }
+  $("inv-open").addEventListener("click",invOpen);
+  $("inv-cancel").addEventListener("click",invClose);
+  $("inv-read").addEventListener("click",invRead);
+  $("inv-submit").addEventListener("click",invSubmit);
+  $("inv-copy").addEventListener("click",function(){
+    var done=function(){ $("inv-copied").textContent="Copied — paste it into Copilot with the invoice."; setTimeout(function(){ $("inv-copied").textContent=""; },4000); };
+    if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(INV_PROMPT).then(done,function(){ prompt("Copy this prompt:",INV_PROMPT); });
+    else prompt("Copy this prompt:",INV_PROMPT);
+  });
+  ["inv-no","inv-date","inv-vendor","inv-total"].forEach(function(id){ $(id).addEventListener("input",function(){ if(id==="inv-no") invCheckDup(); else invChecks(); }); });
+  $("inv-dup-ok").addEventListener("change",invChecks);
+  $("inv-req").addEventListener("change",function(){
+    var on=this.checked, el=this;
+    fetch(SB_URL+"/rest/v1/sites?site=eq."+encodeURIComponent(currentSite),{method:"PATCH",headers:sbHeaders({"Prefer":"return=minimal"}),body:JSON.stringify({require_approval:on})})
+      .then(function(r){ if(!r.ok) throw new Error(r.status); invRequire=on; invChecks(); })
+      .catch(function(){ el.checked=!on; alert("Could not change the approval setting. Run invoice_import_setup.sql in Supabase first."); });
+  });
+  $("inv-rows").addEventListener("input",function(e){
+    var f=e.target.getAttribute("data-f"); if(!f) return; var tr=e.target.closest("tr"), l=invLines[+tr.getAttribute("data-i")];
+    if(f==="inc") l.inc=e.target.checked;
+    else if(f==="matchId"){ l.matchId=e.target.value; l.how=l.matchId?"manual":"none"; }
+    else if(f==="qty"||f==="price") l[f]=parseFloat(e.target.value)||0;
+    else l[f]=e.target.value;
+    invRowUpdate(tr);
+  });
+
+  /* ---------- pending approval list ---------- */
+  function loadPending(){
+    var panel=$("pend-panel"); if(!panel) return;
+    fetch(REST+"?select=*&site=eq."+encodeURIComponent(currentSite)+"&status=eq.pending&archived_at=is.null&order=invoice_no.asc,purchase_date.asc",{headers:sbHeaders()})
+      .then(function(r){ return r.ok?r.json():[]; }).catch(function(){ return []; })
+      .then(function(rows){
+        rows=rows||[]; panel.hidden=!rows.length; if(!rows.length){ $("pend-list").innerHTML=""; return; }
+        var groups={}, order=[];
+        rows.forEach(function(x){ var k=x.invoice_no||"(no invoice #)"; if(!groups[k]){ groups[k]=[]; order.push(k); } groups[k].push(x); });
+        $("pend-list").innerHTML=order.map(function(k){
+          var g=groups[k], sum=g.reduce(function(s,x){ return s+(Number(x.qty)||0)*(Number(x.unit_price)||0); },0);
+          return '<div class="pend-inv"><div class="pend-head"><span>Invoice '+esc(k)+' · '+esc(g[0].vendor||"")+' · '+g.length+' line'+(g.length>1?'s':'')+' · '+money(sum)+'</span>'+
+            (IS_OWNER?'<span><button class="btn-ghost" data-approve="'+esc(k)+'">Approve</button> <button class="btn-ghost danger" data-reject="'+esc(k)+'">Reject</button></span>'
+                     :'<span class="meta">Waiting for the owner</span>')+'</div>'+
+            '<div class="pend-lines">'+g.map(function(x){ return esc(fmtDate(String(x.purchase_date)))+' · '+esc(x.item_no||"")+' · '+esc(x.product)+' · '+nibFmt(x.qty)+' × '+money(x.unit_price); }).join('<br>')+'</div></div>';
+        }).join("");
+        Array.prototype.forEach.call($("pend-list").querySelectorAll("[data-approve],[data-reject]"),function(btn){
+          btn.addEventListener("click",function(){
+            var ap=btn.hasAttribute("data-approve"), k=btn.getAttribute(ap?"data-approve":"data-reject");
+            if(!ap && !confirm("Reject invoice "+k+"? Its pending lines are removed from the ledger (the invoice file is not touched).")) return;
+            var q=REST+"?site=eq."+encodeURIComponent(currentSite)+"&status=eq.pending&invoice_no=eq."+encodeURIComponent(k);
+            btn.disabled=true;
+            fetch(q,{method:ap?"PATCH":"DELETE",headers:sbHeaders({"Prefer":"return=minimal"}),body:ap?JSON.stringify({status:"approved"}):undefined})
+              .then(function(r){ if(!r.ok) throw new Error(r.status); nibProducts=null; loadEntries(); })
+              .catch(function(err){ btn.disabled=false; alert("Could not "+(ap?"approve":"reject")+": "+err.message); });
+          });
+        });
+      });
+  }
 
   /* ---------- tabs (Procurement Ledger / Year Tracking / Invoice Records) ---------- */
   function setActiveTab(tab){
