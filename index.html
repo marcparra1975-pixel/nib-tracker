@@ -1020,6 +1020,13 @@
   }
 
   /* ---------- helpers ---------- */
+  /* One name per vendor: Afflink and The Supply Room are the same PCSI distributor account */
+  var VENDOR_ALIASES=[ { re:/afflink|supply\s*room/i, name:"Afflink/Supply Room (PCSI)" } ];
+  function vendorName(v){
+    var t=String(v==null?"":v).trim(); if(!t) return "";
+    for(var i=0;i<VENDOR_ALIASES.length;i++){ if(VENDOR_ALIASES[i].re.test(t)) return VENDOR_ALIASES[i].name; }
+    return t;
+  }
   function money(n){ return "$"+(Number(n)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
   function ymd(d){ var p=String(d).split("-"); return { y:parseInt(p[0],10), m:parseInt(p[1],10)-1 }; }
   function fmtDate(d){ var p=String(d).split("-"); return p.length!==3?d:(p[1]+"/"+p[2]+"/"+p[0].slice(2)); }
@@ -1072,7 +1079,7 @@
     return sbSelect(currentSite,currentYear).then(function(rows){
       var map=function(r){
         return { id:r.id, date:r.purchase_date, product:r.product, item:r.item_no||"",
-                 uom:r.uom||"", vendor:r.vendor||"", qty:Number(r.qty)||0, price:Number(r.unit_price)||0,
+                 uom:r.uom||"", vendor:vendorName(r.vendor), qty:Number(r.qty)||0, price:Number(r.unit_price)||0,
                  archivedAt:r.archived_at||null, archivedBy:r.archived_by||"" };
       };
       entries=rows.filter(function(r){ return !r.archived_at && r.status!=="pending"; }).map(map);
@@ -1097,7 +1104,7 @@
     if(btnAdd.disabled||busy) return;
     busy=true; status("saving"); btnAdd.disabled=true;
     var row={ site:currentSite, purchase_date:fDate.value, product:fProduct.value.trim(),
-      item_no:fItem.value.trim(), uom:fUom.value.trim(), vendor:fVendor.value.trim(),
+      item_no:fItem.value.trim(), uom:fUom.value.trim(), vendor:vendorName(fVendor.value),
       qty:parseFloat(fQty.value)||0, unit_price:parseFloat(fPrice.value)||0 };
     var y=fyOf(row.purchase_date);
     sbInsert(row).then(function(){
@@ -2247,7 +2254,7 @@
       var p=byId[l.matchId], item=String(l.item||"").trim(), desc=String(l.desc||"").trim()||item;
       if(p && item && nibNorm(item)!==nibNorm(p.nsn)) desc+=" (Mfg "+item+")";
       return { site:currentSite, purchase_date:l.date||hDate, product:desc, item_no:p?p.nsn:item, uom:String(l.unit||"").trim(),
-               vendor:vendor, qty:Number(l.qty)||0, unit_price:Number(l.price)||0, invoice_no:invNo, status:pend?"pending":"approved" };
+               vendor:vendorName(vendor), qty:Number(l.qty)||0, unit_price:Number(l.price)||0, invoice_no:invNo, status:pend?"pending":"approved" };
     });
     b.disabled=true; b.textContent="Saving…"; status("saving");
     fetch(REST,{method:"POST",headers:sbHeaders({"Prefer":"return=representation"}),body:JSON.stringify(rows)})
